@@ -49,6 +49,8 @@
 
   <ItemGroup>
     <None Update="SanitaryPipeSizer.addin" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Scenario tests run on their own without Revit; see tests/NetworkScenarios.cs. -->
+    <Compile Remove="tests\**" />
   </ItemGroup>
 
   <Target Name="DeployToRevit" AfterTargets="Build" Condition="'$(DeployToRevit)' == 'true'">

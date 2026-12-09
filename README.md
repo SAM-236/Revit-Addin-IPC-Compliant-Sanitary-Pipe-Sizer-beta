@@ -8,39 +8,44 @@ This add-in was developed by Derek Eubanks, PE – a licensed mechanical enginee
 
 🔍 What It Does
 
-When a user selects sanitary pipes in a Revit model and runs the command:
-	•	✔️ Reads each pipe’s Drainage Fixture Unit (DFU) value
-	•	✔️ Determines if the pipe is a vertical stack or horizontal drain
-	•	✔️ Applies IPC-based diameter logic using official tables:
-	•	Vertical Stacks → IPC Table 710.1(1)
-	•	Horizontal Drains → IPC Table 710.1(2)
-	•	Horizontal Branch Limits → IPC Table 703.2
-	•	Slope Enforcement → IPC §704.1
-	•	No Size Reductions → IPC §710.1.8
-	•	✔️ Updates the pipe’s diameter in the Revit model (in inches)
-	•	✔️ Resizes connected fittings to match, adding transitions where one fitting can't match all its pipes
-	•	✔️ Lists anything it couldn't fix (with element ids) in the result dialog
-	•	✔️ Displays a summary popup showing how many pipes were sized
+Select any sanitary pipe, fitting or fixture and run one of three commands:
+
+| Command | What it does |
+|---|---|
+| **Size Selected Sanitary Pipes** | Resizes the selected pipes. The whole connected system is read for loads and flow direction. |
+| **Size Whole Sanitary System** | Resizes every pipe in the system(s) the selection touches. |
+| **Show Drainage Roles** | Colours every pipe by the role the tool gave it. Changes no sizes; Ctrl+Z removes the colours. |
+
+How it works:
+	•	Follows connectors through pipes, fittings and accessories to read the whole drainage system (vent piping is
+	not followed, but where it connects is recorded).
+	•	Finds the outlet (lowest open drain end) and the direction of flow back to every fixture.
+	•	Adds up drainage fixture units along the network from each fixture's drain connector.
+	•	Gives each pipe a role: fixture drain, horizontal branch, branch drop, stack, stack offset, building drain,
+	building drain branch, plus a wet vent flag. A pipe text parameter named `Sanitary Role` overrides the guess
+	(e.g. `Stack`, `Building Drain`, `Branch, Wet Vent`).
+	•	Sizes from upstream to downstream by role, never smaller than the drain connector of the fixture or equipment
+	it serves or than any pipe draining into it, rounded up to sizes the pipe type offers.
+	•	Resizes connected fittings to match, adding transitions where one fitting can't match all its pipes.
+	•	Lists anything it couldn't size or fix (with element ids) in the result dialog.
 
 ⸻
 
-📘 Code Compliance Overview
+📘 Code Compliance Overview (IPC; tables identical 2015–2027)
 
-The tool implements logic directly aligned with IPC:
+| IPC Reference | Used for | Implemented In |
+|---|---|---|
+| **Table 710.1(2)** | Horizontal fixture branches and fixture drains; stacks (≤3 / >3 branch intervals, one-interval limit) | `IpcRules.HorizontalBranch`, `IpcRules.Stack` |
+| **Table 710.1(1)** | Building drains, building drain branches, stack offsets, by slope; 3" minimum with a water closet (note a) | `IpcRules.BuildingDrain` |
+| **§710.1.1** | Stack may reduce going up, not below half its largest size | `NetworkSizer` |
+| **Table 912.3** | Wet vent size | `IpcRules.WetVent` |
+| **Table 704.1** | Minimum slope by size (flagged, not changed) | `IpcRules.MinSlopeInPerFt` |
+| **§704.2** | No reduction in size in the direction of flow, per flow path | `NetworkSizer` |
 
-| IPC Reference         | Description                                                                  | Implemented In                                       |
-|-----------------------|------------------------------------------------------------------------------|------------------------------------------------------|
-| **Table 710.1(1)**    | Maximum DFU capacities for vertical stacks                                   | `GetVerticalStackDiameter()`                         |
-| **Table 710.1(2)**    | Maximum DFU capacities for horizontal building drains and sewers             | `GetHorizontalDrainDiameter()`                       |
-| **Table 703.2**       | Maximum allowable DFU on horizontal branches based on pipe diameter          | `ApplyBranchLimits()`                                |
-| **§704.1**            | Required minimum slope for horizontal drains based on pipe size              | Checked in `GetHorizontalDrainDiameter()`            |
-| **§710.1.8**          | Prohibition against reducing pipe diameter in the direction of flow          | Enforced in `SizeSelectedSanitaryPipes()`            |
-| **§710.1**            | General requirement for sizing drainage piping per DFU + slope               | Entire sizing logic foundation                       |
-| **§703.1**            | Use of fixture unit values to size DWV piping                                | Foundation for DFU parameter extraction              |
-| **§710.1.2 – 710.1.10** | Various provisions on sizing, slope, and system layout (vertical offsets, etc.) | Supported through structured sizing logic       |
 ✅ Notes
-	•	This tool focuses specifically on sanitary drainage pipe sizing. Vent, storm, and building sewer logic are not included (yet).
-	•	All values (diameters, slopes) are expressed in imperial units consistent with IPC.
+	•	Code rules sit behind `ICodeRules`, so UPC can be added as a second set of tables.
+	•	Values must be checked against the adopted code edition and local amendments; this is a design aid.
+	•	Vent and storm sizing are not included yet (see ROADMAP.md).
 
 🛠️ Technical Stack
 	•	Language: C#
