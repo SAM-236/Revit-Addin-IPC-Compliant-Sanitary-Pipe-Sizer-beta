@@ -69,6 +69,8 @@ namespace SanitaryPipeSizing
             sb.AppendLine($"Code: {CodeName}");
             sb.AppendLine($"Systems found: {Systems} ({PipesInNetwork} pipes, {PipesSelected} to size)");
             if (Pipes.Count > 0) sb.AppendLine($"Pipe roles: {RoleSummary()}");
+            int existing = Pipes.Count(p => p.Existing);
+            if (existing > 0) sb.AppendLine($"Existing-phase pipes kept at their size: {existing}");
             sb.AppendLine($"Pipes resized: {PipesSized} of {PipesChecked} checked");
             sb.AppendLine($"Fittings checked: {FittingsChecked}, resized: {FittingsResized}, transitions added: {TransitionsAdded}");
 
@@ -139,6 +141,7 @@ namespace SanitaryPipeSizing
         public double NewDiameterIn { get; set; }
         public string Governing { get; set; }
         public bool Selected { get; set; }
+        public bool Existing { get; set; }
         public int StackBranchIntervals { get; set; }
 
         public static PipeResult From(NetNode p) => new PipeResult
@@ -158,6 +161,7 @@ namespace SanitaryPipeSizing
             NewDiameterIn = p.FinalIn,
             Governing = p.Governing,
             Selected = p.ToSize,
+            Existing = p.IsExisting,
             StackBranchIntervals = p.Stack?.BranchIntervals ?? 0,
         };
     }

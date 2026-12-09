@@ -35,7 +35,7 @@ class T {
     // Scenario 1: slab-on-grade bathroom group. Building drain runs +X to outlet at x=0 (open end).
     // Bath group branch: lav (vented, dry vent at lav tee) -> pipe -> WC joins (unvented) -> branch -> building drain.
     double z=-1;
-    var bd1 = Pipe(V(0,0,z-0.5), V(10,0,z-0.4), 3, 0.125); bd1.OpenEnds.Add(V(0,0,z-0.5));
+    var bd1 = Pipe(V(0,0,z-0.5), V(10,0,z-0.4), 4, 0.125); bd1.OpenEnds.Add(V(0,0,z-0.5)); bd1.IsExisting = true; // existing 4" main
     var wye1 = Fit(V(10,0,z-0.4)); L(bd1,wye1,V(10,0,z-0.4));
     var bd2 = Pipe(V(10,0,z-0.4), V(20,0,z-0.3), 3, 0.125); L(wye1,bd2,V(10,0,z-0.4));
     var cap = Fit(V(20,0,z-0.3)); L(bd2,cap,V(20,0,z-0.3)); // cleanout at end
@@ -57,7 +57,19 @@ class T {
       Check(wetv.IsWetVent, "lav drain between dry vent and WC is a wet vent");
       Check(!wcArm.IsWetVent && !br1.IsWetVent, "WC arm and branch below are not wet vents");
       Check(br1.FinalIn >= 3, "branch not smaller than WC drain (704.2)");
-      Check(bd2.Role == DrainRole.Unloaded, "cleanout extension has no load"); }
+      Check(bd2.Role == DrainRole.Unloaded, "cleanout extension has no load");
+      Check(bd1.FinalIn == 4 && !bd1.Sized, "existing-phase 4\" building drain is not shrunk to the 3\" the load needs"); }
+
+    // Scenario 1b: existing pipe too small for the new load is kept and flagged; new pipe downstream not smaller.
+    var o1 = Pipe(V(0,0,0), V(10,0,0.1), 4, 0.125); o1.OpenEnds.Add(V(0,0,0));
+    var f1 = Fit(V(10,0,0.1)); L(o1,f1,V(10,0,0.1));
+    var ex = Pipe(V(10,0,0.1), V(20,0,0.2), 2, 0.25); ex.IsExisting = true; L(f1,ex,V(10,0,0.1));
+    var f2 = Fit(V(20,0,0.2)); L(ex,f2,V(20,0,0.2));
+    for (int k=0;k<3;k++){ var a = Pipe(V(20,k+1,0.3), V(20,0,0.2), 3); L(f2,a,V(20,0,0.2)); var w=Fix("WC",4,3,true); L(a,w,V(20,k+1,0.3)); }
+    Run("existing pipe", new double[]{0, 12});
+    { var n = last[0];
+      Check(ex.FinalIn == 2 && !ex.Sized, "existing 2\" pipe keeps its size");
+      Check(o1.FinalIn >= 3, "new pipe downstream still sized for the load"); }
 
     // Scenario 2: 3-story stack. Levels 0,12,24. Stack at (0,0) from z=-2 to z=30 (vent above). Building drain from base to outlet.
     var bd = Pipe(V(0,0,-2), V(30,0,-2.5), 4, 0.125); bd.OpenEnds.Add(V(30,0,-2.5));

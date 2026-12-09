@@ -133,6 +133,8 @@ namespace SanitaryPipeSizing.Network
         public double RevitDfu { get; set; }
         /// <summary>Sizes the pipe type's segment offers, inches. Empty if unknown.</summary>
         public List<double> AvailableSizesIn { get; } = new List<double>();
+        /// <summary>Created in an existing phase: never resized, only checked.</summary>
+        public bool IsExisting { get; set; }
         /// <summary>Selected by the user to be resized.</summary>
         public bool ToSize { get; set; }
         /// <summary>Role typed by a person in the pipe's "Sanitary Role" parameter, if any.</summary>

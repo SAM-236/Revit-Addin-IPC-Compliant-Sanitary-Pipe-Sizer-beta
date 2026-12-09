@@ -38,7 +38,11 @@ Select one pipe in a sanitary system, run **Show Drainage Roles** in a 3D view.
       37 DFU at 1/8" = 4"; wet vent with 5 DFU = 2-1/2" (or the next size your pipe type has).
 - [ ] A 3" stack with more than 6 water closets (or more than 2 in one floor) is flagged under "Needs review".
 - [ ] Flat horizontal pipes are listed under Notes as below the 704.1 minimum slope.
-- [ ] Note: sizing goes to the code minimum, so oversized pipes can get smaller. Say if it should only upsize.
+- [ ] New pipes are sized to the code minimum, so an oversized new pipe can get smaller (never smaller than
+      anything upstream of it).
+- [ ] Pipes whose Phase Created is an existing phase (earlier than the view's phase, or a phase named
+      "Existing") keep their size. If one is too small for the load it is listed under "Needs review", and the
+      new pipes downstream are still sized for the full load.
 
 ## 5. Messy models
 - [ ] A system with a gap (pipe end not connected): the gap is listed as an open drain end; nothing crashes.

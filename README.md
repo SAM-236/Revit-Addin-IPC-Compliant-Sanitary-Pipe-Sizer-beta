@@ -26,6 +26,8 @@ How it works:
 	(e.g. `Stack`, `Building Drain`, `Branch, Wet Vent`).
 	•	Sizes from upstream to downstream by role, never smaller than the drain connector of the fixture or equipment
 	it serves or than any pipe draining into it, rounded up to sizes the pipe type offers.
+	•	Never resizes pipes created in an existing phase (before the active view's phase, or a phase named
+	"Existing"); they are checked and flagged if too small.
 	•	Resizes connected fittings to match, adding transitions where one fitting can't match all its pipes.
 	•	Lists anything it couldn't size or fix (with element ids) in the result dialog.
 

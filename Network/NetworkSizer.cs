@@ -112,7 +112,16 @@ namespace SanitaryPipeSizing.Network
             p.RequiredIn = governing.Size;
             p.Governing = governing.Clause;
 
-            if (p.ToSize)
+            if (p.IsExisting)
+            {
+                // Existing-phase pipe: stays at its size. Downstream pipes are sized against it as it is.
+                p.FinalIn = p.DiameterIn;
+                if (p.RequiredIn > p.DiameterIn + 0.01)
+                    Messages.Add(new NetworkMessage(p,
+                        $"Existing pipe kept at {Inches(p.DiameterIn)}\" but needs {Inches(p.RequiredIn)}\" ({p.Governing}).", true));
+                p.Governing = "existing pipe, size kept";
+            }
+            else if (p.ToSize)
             {
                 p.FinalIn = SnapToAvailable(p, p.RequiredIn);
                 p.Sized = true;

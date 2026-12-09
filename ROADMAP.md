@@ -39,8 +39,8 @@ Code-table values must be checked against the adopted code book before release; 
    and relief vents at offsets are not handled.
 3. **Sewage ejectors / equipment mid-system** are treated as end points.
 4. **Pipe taps** (pipe-to-pipe connections) load the whole tapped pipe, not just downstream of the tap.
-5. **Downsizing.** The tool sizes to the minimum the code allows, so oversized pipes get smaller. An option to
-   only ever upsize may be wanted.
+5. **Existing pipes** (created in a phase before the view's phase, or a phase named "Existing") are never
+   resized, only checked. New pipes size to the code minimum but never below anything upstream.
 6. **Developed length / trap arm limits** (Table 909.1) and wet vent fixture limits (two bathroom groups) aren't checked.
 
 ## 2. Make the code ready to grow

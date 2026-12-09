@@ -31,9 +31,31 @@ namespace SanitaryPipeSizing.Network
         private readonly Dictionary<ElementId, NetNode> _nodes = new Dictionary<ElementId, NetNode>();
         private readonly List<NetNode> _all = new List<NetNode>();
 
-        public NetworkBuilder(Document doc)
+        private readonly HashSet<ElementId> _existingPhases;
+
+        /// <param name="view">Its phase decides which pipes are existing; defaults to the active view.</param>
+        public NetworkBuilder(Document doc, View view = null)
         {
             _doc = doc;
+            _existingPhases = FindExistingPhases(doc, view ?? doc.ActiveView);
+        }
+
+        /// <summary>
+        /// Phases whose pipes count as existing: any phase before the view's phase, and any phase whose name
+        /// contains "existing". Pipes created in them keep their size.
+        /// </summary>
+        private static HashSet<ElementId> FindExistingPhases(Document doc, View view)
+        {
+            var result = new HashSet<ElementId>();
+            var viewPhase = view?.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId();
+            bool beforeViewPhase = viewPhase != null && viewPhase != ElementId.InvalidElementId;
+            foreach (Phase phase in doc.Phases)
+            {
+                if (beforeViewPhase && phase.Id == viewPhase) beforeViewPhase = false;
+                if (beforeViewPhase || phase.Name.IndexOf("existing", StringComparison.OrdinalIgnoreCase) >= 0)
+                    result.Add(phase.Id);
+            }
+            return result;
         }
 
         /// <summary>
@@ -178,6 +200,7 @@ namespace SanitaryPipeSizing.Network
             node.SlopeInPerFt = (pipe.get_Parameter(BuiltInParameter.RBS_PIPE_SLOPE)?.AsDouble() ?? 0) * 12.0;
             node.RevitDfu = pipe.get_Parameter(BuiltInParameter.RBS_DRAIN_FIXTURE_UNITS_PARAM)?.AsDouble() ?? 0;
             node.RoleOverrideText = pipe.LookupParameter(RoleParameterName)?.AsString();
+            node.IsExisting = _existingPhases.Contains(pipe.CreatedPhaseId);
 
             try
             {
