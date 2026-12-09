@@ -43,6 +43,8 @@ Select one pipe in a sanitary system, run **Show Drainage Roles** in a 3D view.
 - [ ] Pipes whose Phase Created is an existing phase (earlier than the view's phase, or a phase named
       "Existing") keep their size. If one is too small for the load it is listed under "Needs review", and the
       new pipes downstream are still sized for the full load.
+- [ ] When the pipes to size include existing-phase pipes, a warning pops up first: "Keep existing pipe sizes"
+      (default), "Size existing pipes too", or Cancel (nothing changes). Try all three.
 
 ## 5. Messy models
 - [ ] A system with a gap (pipe end not connected): the gap is listed as an open drain end; nothing crashes.

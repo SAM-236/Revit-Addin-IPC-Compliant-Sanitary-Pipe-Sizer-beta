@@ -17,6 +17,14 @@ namespace SanitaryPipeSizing
         WholeSystem,
     }
 
+    /// <summary>What to do with existing-phase pipes that would be resized.</summary>
+    public enum ExistingPipeChoice
+    {
+        KeepSize,
+        SizeAnyway,
+        Cancel,
+    }
+
     public static class SanitaryPipeSizer
     {
         /// <summary>
@@ -24,7 +32,13 @@ namespace SanitaryPipeSizing
         /// role of every pipe (fixture drain, branch, stack, building drain, wet vent ...), sizes from upstream
         /// to downstream, then resizes the fittings to match.
         /// </summary>
-        public static SizingReport Run(UIDocument uidoc, SizingScope scope, ICodeRules rules = null)
+        /// <param name="askAboutExisting">
+        /// Called with the number of existing-phase pipes in the sizing scope, if any. Returning SizeAnyway sizes
+        /// them like new pipes (useful while modelling); KeepSize leaves them as they are; Cancel stops the run.
+        /// Null keeps their size without asking.
+        /// </param>
+        public static SizingReport Run(UIDocument uidoc, SizingScope scope, ICodeRules rules = null,
+            Func<int, ExistingPipeChoice> askAboutExisting = null)
         {
             var doc = uidoc.Document;
             rules = rules ?? new IpcRules();
@@ -32,6 +46,22 @@ namespace SanitaryPipeSizing
 
             var networks = Analyse(uidoc, scope, rules, report);
             if (networks.Count == 0) return report;
+
+            var existing = networks.SelectMany(n => n.Pipes).Where(p => p.ToSize && p.IsExisting).ToList();
+            if (existing.Count > 0 && askAboutExisting != null)
+            {
+                var choice = askAboutExisting(existing.Count);
+                if (choice == ExistingPipeChoice.Cancel)
+                {
+                    report.Cancelled = true;
+                    return report;
+                }
+                if (choice == ExistingPipeChoice.SizeAnyway)
+                {
+                    foreach (var p in existing) p.IsExisting = false;
+                    report.ExistingPipesSizedAnyway = existing.Count;
+                }
+            }
 
             var sizer = new NetworkSizer(rules);
             foreach (var net in networks) sizer.Size(net);

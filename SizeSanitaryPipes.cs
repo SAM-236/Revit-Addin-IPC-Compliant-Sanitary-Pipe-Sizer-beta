@@ -34,7 +34,8 @@ namespace SanitaryPipeSizing
                 return Result.Cancelled;
             }
 
-            SizingReport report = SanitaryPipeSizer.Run(uidoc, scope);
+            SizingReport report = SanitaryPipeSizer.Run(uidoc, scope, askAboutExisting: AskAboutExisting);
+            if (report.Cancelled) return Result.Cancelled;
 
             var dialog = new TaskDialog("Sanitary Pipe Sizing")
             {
@@ -46,6 +47,30 @@ namespace SanitaryPipeSizing
             dialog.Show();
 
             return Result.Succeeded;
+        }
+
+        private static ExistingPipeChoice AskAboutExisting(int count)
+        {
+            var dialog = new TaskDialog("Sanitary Pipe Sizing")
+            {
+                MainIcon = TaskDialogIcon.TaskDialogIconWarning,
+                MainInstruction = $"{count} pipe(s) to size are in an existing phase.",
+                MainContent = "Existing pipes normally keep their size; any that are too small are listed for review. " +
+                              "If you are using the tool to speed up modelling existing work, you can size them anyway.",
+                CommonButtons = TaskDialogCommonButtons.Cancel,
+                DefaultButton = TaskDialogResult.CommandLink1,
+            };
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Keep existing pipe sizes",
+                "Size only new pipes. Existing pipes are checked, not changed.");
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Size existing pipes too",
+                "Treat existing-phase pipes like new ones for this run.");
+
+            switch (dialog.Show())
+            {
+                case TaskDialogResult.CommandLink1: return ExistingPipeChoice.KeepSize;
+                case TaskDialogResult.CommandLink2: return ExistingPipeChoice.SizeAnyway;
+                default: return ExistingPipeChoice.Cancel;
+            }
         }
     }
 }

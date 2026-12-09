@@ -19,6 +19,10 @@ namespace SanitaryPipeSizing
         public int PipesChecked { get; set; }
         /// <summary>Pipes whose diameter was changed.</summary>
         public int PipesSized { get; set; }
+        /// <summary>The user stopped the run before anything changed.</summary>
+        public bool Cancelled { get; set; }
+        /// <summary>Existing-phase pipes the user chose to size like new ones.</summary>
+        public int ExistingPipesSizedAnyway { get; set; }
         public List<ElementId> Outlets { get; } = new List<ElementId>();
 
         /// <summary>Every pipe in the analysed systems: role, load, old/new size and the rule that set it.</summary>
@@ -71,6 +75,7 @@ namespace SanitaryPipeSizing
             if (Pipes.Count > 0) sb.AppendLine($"Pipe roles: {RoleSummary()}");
             int existing = Pipes.Count(p => p.Existing);
             if (existing > 0) sb.AppendLine($"Existing-phase pipes kept at their size: {existing}");
+            if (ExistingPipesSizedAnyway > 0) sb.AppendLine($"Existing-phase pipes sized anyway (your choice): {ExistingPipesSizedAnyway}");
             sb.AppendLine($"Pipes resized: {PipesSized} of {PipesChecked} checked");
             sb.AppendLine($"Fittings checked: {FittingsChecked}, resized: {FittingsResized}, transitions added: {TransitionsAdded}");
 
