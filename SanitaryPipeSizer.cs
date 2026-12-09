@@ -10,10 +10,13 @@ namespace SanitaryPipeSizing
     public static class SanitaryPipeSizer
     {
         /// <summary>
-        /// Sizes all selected sanitary pipes in the active Revit view based on IPC DFU tables.
+        /// Sizes all selected sanitary pipes in the active Revit view based on IPC DFU tables,
+        /// then resizes the connected fittings to match.
         /// </summary>
-        public static int SizeSelectedSanitaryPipes(UIDocument uidoc, Document doc)
+        public static SizingReport SizeSelectedSanitaryPipes(UIDocument uidoc, Document doc)
         {
+            var report = new SizingReport();
+
             // Get all selected sanitary pipes, ordered from top to bottom (descending Z)
             var pipes = uidoc.Selection.GetElementIds()
                 .Select(id => doc.GetElement(id))
@@ -23,10 +26,14 @@ namespace SanitaryPipeSizing
                 .ToList();
 
             double maxUpstreamDiameter = 0.0;
-            int countSized = 0;
+            var targetDiameters = new Dictionary<ElementId, double>(); // pipe id -> diameter (ft)
 
             using (Transaction tx = new Transaction(doc, "Size Sanitary Pipes"))
             {
+                var failureOptions = tx.GetFailureHandlingOptions();
+                failureOptions.SetFailuresPreprocessor(new WarningCollector(report));
+                tx.SetFailureHandlingOptions(failureOptions);
+
                 tx.Start();
 
                 foreach (var pipe in pipes)
@@ -59,16 +66,56 @@ namespace SanitaryPipeSizing
                     if (diaParam != null && diaParam.StorageType == StorageType.Double)
                     {
                         diaParam.Set(finalDiameterFt);
-                        countSized++;
+                        targetDiameters[pipe.Id] = finalDiameterFt;
+                        report.PipesSized++;
                     }
 
                     maxUpstreamDiameter = Math.Max(maxUpstreamDiameter, finalDiameterFt);
                 }
 
+                // 🔹 Step 9: Resize fittings to match the resized pipes
+                var sizedPipes = pipes.Where(p => targetDiameters.ContainsKey(p.Id)).ToList();
+                if (sizedPipes.Count > 0)
+                {
+                    doc.Regenerate();
+
+                    // Resizing a fitting can push its size onto the pipes it connects to, so the pipe
+                    // sizes are put back afterwards and the fittings checked a second time.
+                    FittingResizer.ResizeConnectedFittings(doc, sizedPipes, report);
+                    if (ReapplyPipeDiameters(sizedPipes, targetDiameters))
+                    {
+                        doc.Regenerate();
+                        FittingResizer.ResizeConnectedFittings(doc, sizedPipes, report);
+                        ReapplyPipeDiameters(sizedPipes, targetDiameters);
+                        doc.Regenerate();
+                    }
+
+                    FittingResizer.VerifyConnections(sizedPipes, report);
+                }
+
                 tx.Commit();
             }
 
-            return countSized;
+            return report;
+        }
+
+        /// <summary>
+        /// Puts back any pipe diameter that changed while fittings were being resized.
+        /// Returns true if any pipe had to be corrected.
+        /// </summary>
+        private static bool ReapplyPipeDiameters(IEnumerable<Pipe> pipes, Dictionary<ElementId, double> targets)
+        {
+            bool corrected = false;
+            foreach (var pipe in pipes)
+            {
+                if (!pipe.IsValidObject || !targets.TryGetValue(pipe.Id, out double target)) continue;
+                var diaParam = pipe.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM);
+                if (diaParam == null || diaParam.IsReadOnly) continue;
+                if (Math.Abs(diaParam.AsDouble() - target) < 0.001) continue;
+                diaParam.Set(target);
+                corrected = true;
+            }
+            return corrected;
         }
 
         /// <summary>
