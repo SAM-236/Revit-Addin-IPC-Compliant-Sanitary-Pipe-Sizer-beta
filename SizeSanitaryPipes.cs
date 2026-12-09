@@ -13,11 +13,16 @@ namespace SanitaryPipeSizing
             UIDocument uidoc = commandData.Application.ActiveUIDocument;
             Document doc = uidoc.Document;
 
-            int pipesSized = SanitaryPipeSizer.SizeSelectedSanitaryPipes(uidoc, doc);
+            SizingReport report = SanitaryPipeSizer.SizeSelectedSanitaryPipes(uidoc, doc);
 
-            TaskDialog.Show("Sanitary Pipe Sizing", $"Finished sizing {pipesSized} sanitary pipe(s).");
+            var dialog = new TaskDialog("Sanitary Pipe Sizing")
+            {
+                MainInstruction = $"Finished sizing {report.PipesSized} sanitary pipe(s).",
+                MainContent = report.ToSummaryText()
+            };
+            dialog.Show();
 
             return Result.Succeeded;
         }
     }
-}
+}

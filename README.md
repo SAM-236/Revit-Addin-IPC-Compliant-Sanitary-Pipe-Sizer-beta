@@ -18,6 +18,8 @@ When a user selects sanitary pipes in a Revit model and runs the command:
 	•	Slope Enforcement → IPC §704.1
 	•	No Size Reductions → IPC §710.1.8
 	•	✔️ Updates the pipe’s diameter in the Revit model (in inches)
+	•	✔️ Resizes connected fittings to match, adding transitions where one fitting can't match all its pipes
+	•	✔️ Lists anything it couldn't fix (with element ids) in the result dialog
 	•	✔️ Displays a summary popup showing how many pipes were sized
 
 ⸻
@@ -58,7 +60,18 @@ The tool implements logic directly aligned with IPC:
 
 ⸻
 
+🧱 Building
+
+	dotnet build -c Release -p:RevitVersion=2024 -p:DeployToRevit=true
+
+Revit 2024 and earlier target .NET Framework 4.8; Revit 2025+ targets .NET 8. DeployToRevit copies the .addin and DLL into %AppData%\Autodesk\Revit\Addins\<version>.
+
+⸻
+
 🔄 Future Enhancements
+
+See ROADMAP.md for the current plan.
+
 	•	✅ Interpolation for DFU-to-GPM + velocity tagging (flush valve logic)
 	•	✅ Integration with Revit shared parameters for documentation
 	•	✅ CSV report output for QA/QC
