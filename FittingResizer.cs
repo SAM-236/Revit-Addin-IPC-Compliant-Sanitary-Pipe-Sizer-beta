@@ -60,7 +60,7 @@ namespace SanitaryPipeSizing
             return result.Values.ToList();
         }
 
-        private static bool IsInlinePart(FamilyInstance fi)
+        internal static bool IsInlinePart(FamilyInstance fi)
         {
             if (fi.MEPModel?.ConnectorManager == null) return false;
             var cat = fi.Category?.Id;
