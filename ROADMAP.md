@@ -11,33 +11,43 @@ Code-table values must be checked against the adopted code book before release; 
   in the result dialog with its element id. (`FittingResizer.cs`)
 - Buildable project file (`SanitaryPipeSizing.csproj`, Revit 2024 on .NET 4.8, Revit 2025+ on .NET 8) and a
   working relative path in the `.addin` manifest.
+- **Whole-system network.** The tool now reads the connected drainage system by following connectors
+  (`Network/NetworkBuilder.cs`), finds the outlet (lowest open drain end), and works out flow direction from it.
+  Loads are added up along the network from each fixture's drain connector (Revit's own DFU is the fallback).
+  Selected pipes are resized; the rest of the system is read for loads and checked. A second command sizes the
+  whole system. (`Network/DrainageNetwork.cs`)
+- **Pipe roles.** Each pipe gets a role: fixture drain, horizontal branch, branch drop, stack, stack offset,
+  building drain, building drain branch, or unloaded; plus a wet-vent flag. A stack is a vertical run that extends
+  through a story; branch intervals are counted where branches enter it. The building drain is the main run from
+  the outlet. A pipe text parameter `Sanitary Role` overrides the guess. "Show Drainage Roles" colours pipes by role.
+- **Sizing per role** (`Network/NetworkSizer.cs`, upstream to downstream): Table 710.1(2) for branches and fixture
+  drains, 710.1(2) stack columns with branch intervals and the one-interval limit for stacks (710.1.1 half-size
+  minimum), 710.1(1) by slope for building drains, branches and offsets (3" minimum with a water closet),
+  Table 912.3 for wet vents. A pipe is never smaller than the drain connector of the fixture/equipment it serves,
+  nor than any pipe draining into it (704.2, per flow path). Sizes are rounded up to sizes the pipe type offers.
+- **Code rules split out.** `Code/ICodeRules.cs` with `Code/IpcRules.cs` (values identical IPC 2015 to 2027).
+  UPC becomes a second implementation.
+- Fixed from the original: no-reduction was global by elevation (now per flow path); vertical detection looked at
+  neighbours (now the pipe itself, 45° rule); table values/labels were wrong (now IPC values); out-of-range loads
+  silently returned 4" (now flagged); pipe slope read the wrong parameter name.
+- Scenario tests for the network logic that run without Revit (`tests/NetworkScenarios.cs`).
 
-## 1. Fix known issues in the current sizing logic
+## 1. Still open in the sanitary sizing
 
-Found while reading the code; each needs a test model to confirm before changing behaviour.
-
-1. **"No reduction downstream" is global, not per flow path.** Pipes are sorted by elevation and the largest size
-   seen so far is carried to every lower pipe in the selection, even on unrelated branches. Replace with a walk of
-   the connected network in flow direction (via connectors), accumulating DFU and enforcing §710.1.8 per path.
-2. **Vertical detection checks the neighbours, not the pipe.** `IsPipeVerticalStack` returns true when any
-   *connected* pipe is vertical. It should test the pipe's own direction (with a tolerance, e.g. >45° from horizontal).
-3. **Table labels and values need checking.** In the IPC, Table 710.1(1) is building drains/sewers and 710.1(2) is
-   horizontal fixture branches and stacks; the code comments have these swapped, and the stack table values don't
-   match the 710.1(2) stack columns. Verify every table against the code edition being used.
-4. **Out-of-range fallbacks are unsafe.** A horizontal drain above the table returns 4", and slope below 1/8"/ft
-   returns 4" regardless of load. These should flag the pipe for review instead of silently picking a size.
-5. **Sizes not in the pipe type's segment.** If a computed size (e.g. 2-1/2") isn't available in the pipe type's
-   routing preferences, Revit may snap or fail. Check against available segment sizes and report.
-6. **Stacks over 3 branch intervals** and **offsets in stacks** (§710.1.x) aren't handled yet.
+1. **Table 710.1(2) note b** (3" stack: 2 water closets per interval, 6 total) is flagged for review, not resized.
+2. **Stack offsets** follow 704.2 and size the offset as a building drain; the 711 rules for offsets less than 45°
+   and relief vents at offsets are not handled.
+3. **Sewage ejectors / equipment mid-system** are treated as end points.
+4. **Pipe taps** (pipe-to-pipe connections) load the whole tapped pipe, not just downstream of the tap.
+5. **Existing pipes** (created in a phase before the view's phase, or a phase named "Existing") are never
+   resized, only checked. New pipes size to the code minimum but never below anything upstream.
+6. **Developed length / trap arm limits** (Table 909.1) and wet vent fixture limits (two bathroom groups) aren't checked.
 
 ## 2. Make the code ready to grow
 
-- Split code rules out of the engine: an `ICodeRules` interface (`DrainSize(dfu, slope, role)`,
-  `MinSlope(size)`, `BranchLimit(size)` …) with `IpcRules` first, so UPC is a second implementation.
-- A system-agnostic network model (nodes = fittings/fixtures, edges = pipes, flow direction, accumulated load) that
-  sanitary, vent and storm sizing all use. `FittingResizer` already works for any pipe system.
-- Keep `SizingReport` as the single result object that every output (dialog, CSV, HTML) reads.
-- Unit tests for the table lookups that run without Revit.
+- Keep `SizingReport` (with `PipeResult` per pipe) as the single result object that every output reads.
+- Unit tests for the table lookups.
+- Vent and storm reuse `NetworkBuilder` / `DrainageNetwork` with their own roles.
 
 ## 3. UPC (toggleable code basis)
 

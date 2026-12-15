@@ -1,102 +1,171 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Plumbing;
 using Autodesk.Revit.UI;
+using SanitaryPipeSizing.Code;
+using SanitaryPipeSizing.Network;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 
 namespace SanitaryPipeSizing
 {
+    public enum SizingScope
+    {
+        /// <summary>Resize only the selected pipes; the rest of the system is read for loads and checks.</summary>
+        SelectedPipes,
+        /// <summary>Resize every pipe in the drainage system(s) the selection touches.</summary>
+        WholeSystem,
+    }
+
+    /// <summary>What to do with existing-phase pipes that would be resized.</summary>
+    public enum ExistingPipeChoice
+    {
+        KeepSize,
+        SizeAnyway,
+        Cancel,
+    }
+
     public static class SanitaryPipeSizer
     {
         /// <summary>
-        /// Sizes all selected sanitary pipes in the active Revit view based on IPC DFU tables,
-        /// then resizes the connected fittings to match.
+        /// Reads the whole connected drainage system around the selection, works out flow direction and the
+        /// role of every pipe (fixture drain, branch, stack, building drain, wet vent ...), sizes from upstream
+        /// to downstream, then resizes the fittings to match.
         /// </summary>
-        public static SizingReport SizeSelectedSanitaryPipes(UIDocument uidoc, Document doc)
+        /// <param name="askAboutExisting">
+        /// Called with the number of existing-phase pipes in the sizing scope, if any. Returning SizeAnyway sizes
+        /// them like new pipes (useful while modelling); KeepSize leaves them as they are; Cancel stops the run.
+        /// Null keeps their size without asking.
+        /// </param>
+        public static SizingReport Run(UIDocument uidoc, SizingScope scope, ICodeRules rules = null,
+            Func<int, ExistingPipeChoice> askAboutExisting = null)
         {
-            var report = new SizingReport();
+            var doc = uidoc.Document;
+            rules = rules ?? new IpcRules();
+            var report = new SizingReport { CodeName = rules.Name };
 
-            // Get all selected sanitary pipes, ordered from top to bottom (descending Z)
-            var pipes = uidoc.Selection.GetElementIds()
-                .Select(id => doc.GetElement(id))
-                .OfType<Pipe>()
-                .Where(p => p.PipeSystemType == PipeSystemType.Sanitary)
-                .OrderByDescending(p => GetPipeZElevation(p))
-                .ToList();
+            var networks = Analyse(uidoc, scope, rules, report);
+            if (networks.Count == 0) return report;
 
-            double maxUpstreamDiameter = 0.0;
-            var targetDiameters = new Dictionary<ElementId, double>(); // pipe id -> diameter (ft)
+            var existing = networks.SelectMany(n => n.Pipes).Where(p => p.ToSize && p.IsExisting).ToList();
+            if (existing.Count > 0 && askAboutExisting != null)
+            {
+                var choice = askAboutExisting(existing.Count);
+                if (choice == ExistingPipeChoice.Cancel)
+                {
+                    report.Cancelled = true;
+                    return report;
+                }
+                if (choice == ExistingPipeChoice.SizeAnyway)
+                {
+                    foreach (var p in existing) p.IsExisting = false;
+                    report.ExistingPipesSizedAnyway = existing.Count;
+                }
+            }
 
-            using (Transaction tx = new Transaction(doc, "Size Sanitary Pipes"))
+            var sizer = new NetworkSizer(rules);
+            foreach (var net in networks) sizer.Size(net);
+            AddMessages(report, sizer.Messages);
+
+            var allPipes = networks.SelectMany(n => n.Pipes).Where(p => p.Reached).ToList();
+            foreach (var p in allPipes) report.Pipes.Add(PipeResult.From(p));
+
+            using (var tx = new Transaction(doc, "Size Sanitary Pipes"))
             {
                 var failureOptions = tx.GetFailureHandlingOptions();
                 failureOptions.SetFailuresPreprocessor(new WarningCollector(report));
                 tx.SetFailureHandlingOptions(failureOptions);
-
                 tx.Start();
 
-                foreach (var pipe in pipes)
+                var targets = new Dictionary<ElementId, double>(); // pipe id -> diameter (ft)
+                var changedPipes = new List<Pipe>();
+
+                foreach (var node in allPipes.Where(p => p.Sized))
                 {
-                    // Retrieve DFU value from Revit parameter
-                    double dfu = pipe.get_Parameter(BuiltInParameter.RBS_DRAIN_FIXTURE_UNITS_PARAM)?.AsDouble() ?? 0;
-                    if (dfu < 0.01) continue; // Skip dry or uninitialized pipes
+                    var id = (ElementId)node.Source;
+                    if (!(doc.GetElement(id) is Pipe pipe)) continue;
+                    report.PipesChecked++;
 
-                    // Get pipe slope (used for horizontal sizing)
-                    double slope = pipe.get_Parameter(BuiltInParameter.RBS_PIPE_SLOPE_PARAM)?.AsDouble() ?? 0.0104;
-
-                    // Determine if pipe is part of a vertical stack or horizontal drain
-                    bool isVertical = IsPipeVerticalStack(pipe);
-
-                    // 🔹 Step 5: Apply Vertical Pipe Sizing – IPC Table 710.1(1)
-                    // 🔹 Step 6: Apply Horizontal Drain Sizing – IPC Table 710.1(2) + §704.1
-                    double baseDiameter = isVertical
-                        ? GetVerticalStackDiameter(dfu)
-                        : GetHorizontalDrainDiameter(dfu, slope);
-
-                    // 🔹 Step 7: Apply Horizontal Branch Limits – IPC Table 703.2
-                    if (!isVertical)
-                        baseDiameter = ApplyBranchLimits(dfu, baseDiameter);
-
-                    // 🔹 Step 8: Enforce No Reductions in Flow Direction – IPC §710.1.8
-                    double finalDiameterFt = Math.Max(baseDiameter / 12.0, maxUpstreamDiameter);
-
-                    // Set new diameter on pipe (in feet, since Revit internal units are imperial)
+                    double targetFt = node.FinalIn / 12.0;
                     var diaParam = pipe.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM);
-                    if (diaParam != null && diaParam.StorageType == StorageType.Double)
+                    if (diaParam == null || diaParam.IsReadOnly)
                     {
-                        diaParam.Set(finalDiameterFt);
-                        targetDiameters[pipe.Id] = finalDiameterFt;
+                        report.AddIssue(id, $"Pipe diameter is read-only (in a group or locked?); needs {NetworkSizer.Inches(node.FinalIn)}\".");
+                        continue;
+                    }
+                    if (Math.Abs(diaParam.AsDouble() - targetFt) < 0.001) continue;
+
+                    try
+                    {
+                        diaParam.Set(targetFt);
+                        targets[id] = targetFt;
+                        changedPipes.Add(pipe);
                         report.PipesSized++;
                     }
-
-                    maxUpstreamDiameter = Math.Max(maxUpstreamDiameter, finalDiameterFt);
+                    catch (Exception ex)
+                    {
+                        report.AddIssue(id, $"Could not set {NetworkSizer.Inches(node.FinalIn)}\": {ex.Message}");
+                    }
                 }
 
-                // 🔹 Step 9: Resize fittings to match the resized pipes
-                var sizedPipes = pipes.Where(p => targetDiameters.ContainsKey(p.Id)).ToList();
-                if (sizedPipes.Count > 0)
+                // Resize fittings to match the resized pipes.
+                if (changedPipes.Count > 0)
                 {
                     doc.Regenerate();
 
                     // Resizing a fitting can push its size onto the pipes it connects to, so the pipe
                     // sizes are put back afterwards and the fittings checked a second time.
-                    FittingResizer.ResizeConnectedFittings(doc, sizedPipes, report);
-                    if (ReapplyPipeDiameters(sizedPipes, targetDiameters))
+                    FittingResizer.ResizeConnectedFittings(doc, changedPipes, report);
+                    if (ReapplyPipeDiameters(changedPipes, targets))
                     {
                         doc.Regenerate();
-                        FittingResizer.ResizeConnectedFittings(doc, sizedPipes, report);
-                        ReapplyPipeDiameters(sizedPipes, targetDiameters);
+                        FittingResizer.ResizeConnectedFittings(doc, changedPipes, report);
+                        ReapplyPipeDiameters(changedPipes, targets);
                         doc.Regenerate();
                     }
 
-                    FittingResizer.VerifyConnections(sizedPipes, report);
+                    FittingResizer.VerifyConnections(changedPipes, report);
                 }
 
                 tx.Commit();
             }
 
             return report;
+        }
+
+        /// <summary>
+        /// Builds and classifies the drainage network(s) around the current selection without changing anything.
+        /// </summary>
+        public static List<DrainageNetwork> Analyse(UIDocument uidoc, SizingScope scope, ICodeRules rules, SizingReport report)
+        {
+            var doc = uidoc.Document;
+            var seeds = uidoc.Selection.GetElementIds().Select(id => doc.GetElement(id)).Where(e => e != null).ToList();
+            var builder = new NetworkBuilder(doc);
+            var networks = builder.Build(seeds, scope == SizingScope.WholeSystem);
+            var levels = builder.LevelElevations();
+
+            foreach (var net in networks)
+            {
+                net.Analyse(levels, rules.BranchIntervalHeightFt);
+                AddMessages(report, net.Messages);
+                if (net.Outlet != null)
+                    report.Outlets.Add((ElementId)net.Outlet.Source);
+            }
+
+            report.Systems = networks.Count;
+            report.PipesInNetwork = networks.Sum(n => n.Pipes.Count());
+            report.PipesSelected = networks.Sum(n => n.Pipes.Count(p => p.ToSize));
+            return networks;
+        }
+
+        private static void AddMessages(SizingReport report, IEnumerable<NetworkMessage> messages)
+        {
+            foreach (var m in messages)
+            {
+                var id = (ElementId)m.Node.Source;
+                if (m.NeedsReview) report.AddIssue(id, m.Text);
+                else report.AddNote(id, m.Text);
+            }
         }
 
         /// <summary>
@@ -116,110 +185,6 @@ namespace SanitaryPipeSizing
                 corrected = true;
             }
             return corrected;
-        }
-
-        /// <summary>
-        /// Gets the top Z elevation of the pipe in the model.
-        /// Used to size from upstream to downstream (top-down).
-        /// </summary>
-        private static double GetPipeZElevation(Pipe pipe)
-        {
-            var curve = (pipe.Location as LocationCurve)?.Curve;
-            return curve != null ? Math.Max(curve.GetEndPoint(0).Z, curve.GetEndPoint(1).Z) : 0.0;
-        }
-
-        /// <summary>
-        /// Detects whether the pipe is a vertical stack based on geometric orientation.
-        /// Vertical stack is defined as having more Z-axis than X/Y delta between endpoints.
-        /// </summary>
-        private static bool IsPipeVerticalStack(Pipe pipe)
-        {
-            ConnectorManager cm = pipe.ConnectorManager;
-            foreach (Connector conn in cm.Connectors)
-            {
-                foreach (Connector refConn in conn.AllRefs)
-                {
-                    if (refConn.Owner is Pipe other && other.Id != pipe.Id)
-                    {
-                        XYZ p0 = other.get_EndPoint(0);
-                        XYZ p1 = other.get_EndPoint(1);
-                        double dz = Math.Abs(p0.Z - p1.Z);
-                        double dx = Math.Abs(p0.X - p1.X);
-                        double dy = Math.Abs(p0.Y - p1.Y);
-                        if (dz > dx && dz > dy) return true;
-                    }
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// IPC Table 710.1(1) — Maximum DFU for Vertical Stacks
-        /// Maps DFU to required pipe diameter (inches).
-        /// </summary>
-        private static double GetVerticalStackDiameter(double dfu)
-        {
-            var table = new SortedDictionary<double, double>
-            {
-                { 2, 1.5 }, { 4, 2 }, { 6, 2.5 }, { 12, 3 }, { 42, 4 },
-                { 72, 5 }, { 120, 6 }, { 250, 8 }, { 500, 10 }, { 840, 12 }
-            };
-
-            // Return the first diameter where DFU fits under max limit
-            return table.FirstOrDefault(kvp => dfu <= kvp.Key).Value != 0
-                ? table.First(kvp => dfu <= kvp.Key).Value
-                : 15; // Default to 15" if above chart range
-        }
-
-        /// <summary>
-        /// IPC Table 710.1(2) — Maximum DFU for Horizontal Drains
-        /// IPC §704.1 — Minimum Slope by Pipe Diameter
-        /// </summary>
-        private static double GetHorizontalDrainDiameter(double dfu, double slope)
-        {
-            // IPC §704.1 states that slope must meet minimum thresholds.
-            // If below 1/8" per foot (0.0104 ft/ft), we conservatively default to 4".
-            if (slope < 0.0104) return 4;
-
-            var table = new SortedDictionary<double, double>
-            {
-                { 3, 1.5 }, { 6, 2 }, { 9, 2.5 }, { 12, 3 }, { 26, 4 },
-                { 50, 5 }, { 75, 6 }, { 150, 8 }, { 216, 10 }, { 300, 12 }, { 575, 15 }
-            };
-
-            return table.FirstOrDefault(kvp => dfu <= kvp.Key).Value != 0
-                ? table.First(kvp => dfu <= kvp.Key).Value
-                : 4; // Default to 4" if out of range
-        }
-
-        /// <summary>
-        /// IPC Table 703.2 — Maximum DFU on Horizontal Branches
-        /// Applies upper limit by DFU and pipe diameter to enforce code-legal combinations.
-        /// </summary>
-        private static double ApplyBranchLimits(double dfu, double currentSize)
-        {
-            var limits = new SortedDictionary<double, double>
-            {
-                { 1.5, 3 }, { 2.0, 6 }, { 2.5, 9 }, { 3.0, 20 }, { 4.0, 160 },
-                { 5.0, 360 }, { 6.0, 620 }, { 8.0, 1400 }, { 10.0, 2500 }
-            };
-
-            // Find smallest legal pipe size ≥ current size that can support the DFU
-            foreach (var kvp in limits)
-            {
-                if (dfu <= kvp.Value && kvp.Key >= currentSize)
-                    return kvp.Key;
-            }
-
-            return currentSize; // No change if no limit violated
-        }
-
-        /// <summary>
-        /// Extension method to get a pipe endpoint, with null safety.
-        /// </summary>
-        public static XYZ get_EndPoint(this Pipe pipe, int index)
-        {
-            return (pipe.Location as LocationCurve)?.Curve.GetEndPoint(index) ?? XYZ.Zero;
         }
     }
 }

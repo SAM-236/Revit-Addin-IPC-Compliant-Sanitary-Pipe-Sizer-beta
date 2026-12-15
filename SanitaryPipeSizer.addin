@@ -2,9 +2,31 @@
 <RevitAddIns>
   <AddIn Type="Command">
     <Name>Sanitary Pipe Sizer</Name>
+    <Text>Size Selected Sanitary Pipes</Text>
+    <Description>Resizes the selected sanitary pipes, using the whole connected system for loads and flow direction.</Description>
     <Assembly>SanitaryPipeSizer\SanitaryPipeSizing.dll</Assembly>
     <AddInId>5F1D7A9C-57EF-4DC0-9A83-BD15C5E7FDDF</AddInId>
     <FullClassName>SanitaryPipeSizing.SizeSanitaryPipes</FullClassName>
+    <VendorId>DEUB</VendorId>
+    <VendorDescription>Derek Eubanks</VendorDescription>
+  </AddIn>
+  <AddIn Type="Command">
+    <Name>Sanitary System Sizer</Name>
+    <Text>Size Whole Sanitary System</Text>
+    <Description>Resizes every pipe in the sanitary system(s) the selection touches.</Description>
+    <Assembly>SanitaryPipeSizer\SanitaryPipeSizing.dll</Assembly>
+    <AddInId>7C694251-7E5E-436F-B905-736C59202F2A</AddInId>
+    <FullClassName>SanitaryPipeSizing.SizeSanitarySystem</FullClassName>
+    <VendorId>DEUB</VendorId>
+    <VendorDescription>Derek Eubanks</VendorDescription>
+  </AddIn>
+  <AddIn Type="Command">
+    <Name>Show Drainage Roles</Name>
+    <Text>Show Drainage Roles</Text>
+    <Description>Colours the selected sanitary system's pipes by role (branch, stack, building drain, wet vent) without resizing.</Description>
+    <Assembly>SanitaryPipeSizer\SanitaryPipeSizing.dll</Assembly>
+    <AddInId>9149EE83-866F-43A6-922D-3684CC6AA0C6</AddInId>
+    <FullClassName>SanitaryPipeSizing.ShowDrainageRoles</FullClassName>
     <VendorId>DEUB</VendorId>
     <VendorDescription>Derek Eubanks</VendorDescription>
   </AddIn>
